@@ -1,3 +1,8 @@
+import pytest
+
+pytestmark = pytest.mark.offline
+
+
 def test_username_has_prefix(worker_username_fixture):
     # В параметре хранится логин, возвращённый фикстурой.
     # Например: "student_gw0".

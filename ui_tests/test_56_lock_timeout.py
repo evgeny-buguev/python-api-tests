@@ -1,6 +1,8 @@
 import pytest
 from filelock import FileLock, Timeout
 
+pytestmark = pytest.mark.offline
+
 
 def test_busy_lock_times_out(tmp_path):
     lock_file_path = tmp_path / "busy.lock"
