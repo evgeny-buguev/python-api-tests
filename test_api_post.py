@@ -32,10 +32,15 @@ def test_missing_post(api_client):
 def test_update_post_title(api_client):
     payload = {"title": "Обновлённый заголовок записи"}
 
+    original_response = api_client.get("/posts/1")
+    assert original_response.status_code == 200
+    original = Post.model_validate(original_response.json())
+
     response = api_client.patch("/posts/1", json=payload)
 
     assert response.status_code == 200, response.text
-    assert response.json()["title"] == payload["title"]
+    updated = Post.model_validate(response.json())
+    assert updated == original.model_copy(update=payload)
 
 
 @pytest.mark.smoke
@@ -43,9 +48,10 @@ def test_delete_post(api_client):
     response = api_client.delete("/posts/1")
 
     assert response.status_code == 200, response.text
+    assert response.json() == {}
 
 
-@pytest.mark.parametrize("user_id", range(1, 4))
+@pytest.mark.parametrize("user_id", range(1, 11))
 def test_get_posts_by_user(api_client, user_id):
     response = api_client.get("/posts", params={"userId": user_id})
 
@@ -54,7 +60,7 @@ def test_get_posts_by_user(api_client, user_id):
     assert isinstance(posts, list)
     assert posts, f"У пользователя {user_id} нет постов"
     for post in posts:
-        assert post["userId"] == user_id, "В выборке оказался чужой пост"
+        assert Post.model_validate(post).userId == user_id, "В выборке оказался чужой пост"
 
 
 def test_get_posts_for_user_without_posts(api_client):
@@ -65,36 +71,15 @@ def test_get_posts_for_user_without_posts(api_client):
     assert response.json() == []
 
 
-def test_get_posts_for_all_users(api_client):
-    response = api_client.get("/users")
-    assert response.status_code == 200, response.text
-    users = response.json()
-    assert isinstance(users, list) and users, "Список пользователей пуст или имеет неверный тип"
-
-    for user in users:
-        user_id = user["id"]
-        response = api_client.get("/posts", params={"userId": user_id})
-        assert response.status_code == 200, f"Ошибка запроса постов пользователя {user_id}"
-        posts = response.json()
-        assert isinstance(posts, list) and posts, f"У пользователя {user_id} нет списка постов"
-        for post in posts:
-            check_post_title(post)
-            assert post["userId"] == user_id, "В выборке оказался чужой пост"
-
-
-def check_post_title(post):
-    assert "title" in post, "В посте отсутствует заголовок"
-    assert isinstance(post["title"], str), "Заголовок должен быть строкой"
-    assert post["title"].strip(), "Заголовок пустой"
-
-
-def test_check_post_title_accepts_text():
-    check_post_title({"title": "Тестовая публикация"})
-
-
-def test_check_post_title_rejects_spaces():
-    with pytest.raises(AssertionError, match="Заголовок пустой"):
-        check_post_title({"title": "   "})
+def test_every_user_has_posts_and_every_post_has_an_owner(api_client):
+    users = api_client.get("/users")
+    posts = api_client.get("/posts")
+    assert users.status_code == 200
+    assert posts.status_code == 200
+    user_ids = {user["id"] for user in users.json()}
+    owners = {Post.model_validate(post).userId for post in posts.json()}
+    assert user_ids
+    assert owners == user_ids
 
 
 @pytest.mark.parametrize("post_id", range(1, 9))
