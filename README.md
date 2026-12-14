@@ -1,62 +1,79 @@
-# Автотесты API, UI и базы данных
+# Автотесты на Python · API, UI и SQLite
 
-Портфолийный проект автоматизации на Python 3.12 и pytest. API-тесты проверяют ответы, ошибки и авторизацию. Playwright покрывает логин, cookies, обработку сетевых ответов, таблицы, загрузки файлов и вкладки. SQL-тесты выполняют CRUD и JOIN в SQLite.
+В центре проекта — отмена заказа. Тест нажимает кнопку в Chromium, проверяет ответ сервера, перезагружает страницу, запрашивает тот же заказ через API и проверяет журнал событий в SQLite. Стенд работает на компьютере, где запущен pytest. Для демонстрации внешние аккаунты не нужны.
 
-| Где | Что находится |
+## Быстрый старт
+
+Понадобится Python 3.12. Создай и активируй виртуальное окружение.
+
+| Windows PowerShell | Linux или macOS |
 | --- | --- |
-| `test_api_post.py`, `test_api_users.py` | REST API, авторизация, проверки HTTP-ошибок и таймаута клиента |
-| `api_client.py` | HTTP-клиент с `requests.Session`, базовым URL, таймаутом и Allure-шагами |
-| `api_tests/` | Модели Pydantic и проверки контракта JSON Schema |
-| `ui_tests/pages/`, `ui_tests/` | Page Objects, UI-сценарии и фикстуры браузера |
-| `test_db.py` | Изолированные проверки SQLite |
-| `.github/workflows/` | Запуск API, БД и UI в GitHub Actions |
+| `py -3.12 -m venv .venv` | `python3.12 -m venv .venv` |
+| `.\.venv\Scripts\Activate.ps1` | `source .venv/bin/activate` |
 
-## Запуск на Windows
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+```sh
 python -m pip install -r requirements.txt
 python -m playwright install chromium
+python -m pytest -m "offline and smoke"
 ```
 
-`.env.example` содержит адреса и открытые тестовые учётные данные учебных сервисов. Для локальных настроек скопируй шаблон в `.env`. Переменные окружения имеют приоритет над обоими файлами. JSONPlaceholder имитирует запись, поэтому тесты POST, PATCH и DELETE проверяют контракт ответа.
+На чистой машине Linux для установки системных зависимостей браузера используй `python -m playwright install --with-deps chromium`.
 
-```powershell
-Copy-Item .env.example .env
-python -m pytest test_api_post.py test_api_users.py test_db.py api_tests
-python -m pytest ui_tests
-```
+| Что проверить | Команда в корне репозитория |
+| --- | --- |
+| Весь сценарий отмены, включая конкурентные запросы | `python -m pytest api_tests/test_order_cancellation.py ui_tests/test_order_cancellation.py` |
+| Все локальные проверки в двух процессах | `python -m pytest -m offline -n 2` |
+| Локальные проверки без браузера | `python -m pytest -m offline --ignore=ui_tests` |
+| Только внешние сервисы | `python -m pytest -m "not offline"` |
+| Полный набор | `python -m pytest` |
+| Статические проверки | `ruff check .` и `ruff format --check .` |
 
-В `test_28_login_full_flow.py` параметры задают ожидаемый редирект и текст для двух случаев входа. `LoginPage` отправляет форму и возвращает HTTP-ответ. Фикстура `authenticated_page` создаёт отдельный контекст для тестов cookies и logout и закрывает его после проверки.
+После установки зависимостей тестам с маркером `offline` нужен только локальный сетевой интерфейс. При использовании корпоративного прокси добавь `127.0.0.1,localhost` в `NO_PROXY`.
 
-Четыре файла сценариев авторизации можно запустить отдельно.
+## Как проверяется отмена заказа
 
-```powershell
-python -m pytest ui_tests/test_21_login_from_fixture.py ui_tests/test_23_clear_cookies.py ui_tests/test_24_logout.py ui_tests/test_28_login_full_flow.py -v
-```
+[Тестовый сервис Flask](demo/orders.py) хранит состояние в SQLite. [Фикстуры](conftest.py) создают для каждого теста отдельный файл БД и сервер на свободном порту `127.0.0.1`. Сервер получает запросы от браузера и от клиента на Python. После теста pytest останавливает сервер. Файловая БД позволяет разным подключениям видеть одни и те же подтверждённые изменения.
 
-## Отчёты и проверка кода
+| Риск | Как устроена проверка | Ожидаемый результат |
+| --- | --- | --- |
+| Страница показывает успех до записи в БД | Отмена №101, перезагрузка, независимый GET и запрос к БД | Статус `cancelled`, одна запись в журнале, №102 по-прежнему открыт |
+| Два клиента отменяют один заказ | Два потока синхронизируются через `Barrier`, у каждого своя HTTP-сессия | Один ответ 200, второй 409, одна запись в журнале |
+| Запись события завершилась ошибкой | Триггер SQLite отклоняет INSERT после UPDATE | HTTP 500, заказ остаётся открытым, журнал пуст |
+| Другая сессия успела отменить заказ | API меняет данные, пока открыта страница | HTTP 409, страница показывает актуальный статус и блокирует кнопку |
+| Заказ удалён | Строка исчезает из БД до нажатия кнопки | HTTP 404 и сообщение пользователю |
+| Временный сбой сервера | Playwright подменяет только первый ответ на 500 или 503 | Кнопка снова доступна, повторный запрос действительно меняет данные |
 
-```powershell
-ruff check .
-ruff format --check .
-python -m pytest ui_tests --alluredir=allure-results --clean-alluredir --tracing=retain-on-failure --screenshot=only-on-failure
+Код проверок — [API и транзакции](api_tests/test_order_cancellation.py), [браузер](ui_tests/test_order_cancellation.py), [Page Object](ui_tests/pages/order_page.py). В браузере `expect_response` устанавливается до клика и фильтрует метод и URL. Подмена `route(..., times=1)` позволяет проверить восстановление после сбоя. Откат настоящей транзакции проверяет отдельный тест с триггером.
+
+## Другие проверки
+
+- [ApiClient](api_client.py) использует `requests.Session`, поддерживает таймаут для отдельного запроса и закрывает сессию при выходе из `with`. [Тесты клиента](api_tests/test_api_client.py) проверяют HTTP-ошибки, таймаут и повреждённый JSON.
+- [Контракт пользователей](api_tests/test_user_contract.py) использует JSON Schema из моделей Pydantic. Валидатор схемы собирает пути всех ошибок. Python-валидаторы дополнительно проверяют диапазон координат. [Сетевые тесты](test_api_users.py) сравнивают карточки со списком и проверяют Bearer-токен в отдельной сессии без cookies от входа.
+- [SQL](test_db.py) проверяет внешние ключи, каскадное удаление, откат, LEFT JOIN, HAVING и выбор последнего заказа через ROW_NUMBER при совпадающих датах.
+- [Авторизация](ui_tests/test_28_login_full_flow.py) проверяет POST, редирект и сообщение. Сохранённый `storage_state` используется в отдельных контекстах. Для выхода выполняется новый вход, чтобы сохранить сессию остальных тестов.
+- [Перетаскивание](ui_tests/test_39_drag_and_drop.py) и [наведение](ui_tests/test_40_hover.py) используют фикстуру `page_without_ads`. Она блокирует только загрузчик рекламы, который сдвигал элементы под курсором. События мыши и обработчики страницы остаются настоящими.
+
+Остальные примеры работают с публичными учебными сайтами. Их доступность и данные могут меняться. JSONPlaceholder имитирует запись, поэтому сохранение изменений проверяется на локальном стенде. Адреса и демонстрационные аккаунты находятся в `.env.example`. Для переопределения настроек используй `.env` или переменные окружения. Переменные окружения имеют приоритет. Используй только учебные данные, так как trace может содержать сетевые запросы и cookies.
+
+## Диагностика и CI
+
+```sh
+python -m pytest --alluredir=allure-results --clean-alluredir --tracing=retain-on-failure --screenshot=only-on-failure
 allure generate allure-results --clean -o allure-report
 allure open allure-report
 ```
 
-Для последних двух команд нужен Allure CLI с Java. Для упавших браузерных тестов скриншоты и trace сохраняются в `test-results/` и прикладываются к Allure. Открыть trace можно командой `python -m playwright show-trace <путь-к-trace.zip>`.
+Для двух последних команд нужны Allure CLI и Java. Скриншоты и trace упавших браузерных тестов сохраняются в `test-results/` и прикрепляются к результатам Allure. Открыть запись можно командой `python -m playwright show-trace путь/к/trace.zip`.
 
-GitHub Actions запускает API, SQLite и UI на pull request в `master` и после push в `master`. В разделе **Artifacts** соответствующего запуска доступны JUnit XML, HTML-отчёт, исходные результаты Allure и диагностические файлы Playwright.
+GitHub Actions запускает [API и SQLite](.github/workflows/tests.yml) и [UI в Chromium](.github/workflows/ui-tests.yml) для pull request в `master` и push в `master`. В Artifacts доступны JUnit XML, результаты и HTML-отчёт Allure, а также сохранённые материалы Playwright.
 
 ## Docker
 
-```powershell
+```sh
 docker build -t python-api-tests .
 docker run --init --ipc=host --name qa-autotests python-api-tests
 docker cp qa-autotests:/app/allure-results ./allure-results
 docker cp qa-autotests:/app/report.xml ./report.xml
 ```
 
-Для запуска со своей конфигурацией передай `--env-file .env` в `docker run`.
+Для проверки только локальных сценариев в готовом образе выполни `docker run --rm --init --network=none --ipc=host python-api-tests python -m pytest -m offline`.

@@ -4,18 +4,22 @@ from pathlib import Path
 import allure
 import pytest
 from filelock import FileLock
-from playwright.sync_api import APIRequestContext
+from playwright.sync_api import Page
 
-from settings import (
-    EXPANDTESTING_BASE_URL,
-    EXPANDTESTING_PASSWORD,
-    EXPANDTESTING_USERNAME,
-    PRACTICE_TEST_BASE_URL,
-)
-
-# Помечаем функцию как фикстуру — подготовку для тестов.
+from settings import PRACTICE_TEST_BASE_URL
+from ui_tests.auth import authenticate, create_login_state
 
 logger = logging.getLogger(__name__)
+
+
+@pytest.fixture
+def page_without_ads(page: Page) -> Page:
+    # An ad slot above the controls can collapse between mouse down and drop.
+    page.route(
+        "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js*",
+        lambda route: route.abort(),
+    )
+    return page
 
 
 @pytest.fixture
@@ -42,23 +46,10 @@ def logged_page(opened_page):
 
 
 @pytest.fixture
-def page_with_screenshot(opened_page):
+def page_with_screenshot(opened_page, output_path, worker_id):
     yield opened_page
-    folder = Path("test-results") / "screenshots"
-    folder.mkdir(parents=True, exist_ok=True)
-
-    opened_page.screenshot(path=str(folder / "after_test.png"))
-
-
-def authenticate(request: APIRequestContext) -> None:
-    with allure.step("Sign in through the practice site's API"):
-        response = request.post(
-            f"{EXPANDTESTING_BASE_URL}/authenticate",
-            form={"username": EXPANDTESTING_USERNAME, "password": EXPANDTESTING_PASSWORD},
-            max_redirects=0,
-        )
-        assert response.status == 302, "Сервис авторизации не перенаправил запрос"
-        assert response.headers.get("location") == "/secure"
+    # Playwright derives output_path from the full test ID, including parameters.
+    opened_page.screenshot(path=Path(output_path) / f"after-{worker_id}.png")
 
 
 @pytest.fixture
@@ -69,12 +60,7 @@ def api_logged_in_page(page):
 
 @pytest.fixture(scope="session")
 def login_data_for_tests(browser):
-    login_context = browser.new_context()
-    try:
-        authenticate(login_context.request)
-        return login_context.storage_state()
-    finally:
-        login_context.close()
+    return create_login_state(browser)
 
 
 @pytest.fixture
@@ -126,20 +112,7 @@ def context_with_cleanup(browser):
         logger.info("Фикстура закрыла контекст")
 
 
-@pytest.fixture
-def context_with_setup_error(browser):
-    prepared_context = browser.new_context()
-    try:
-        prepared_context.new_page()
-        logger.info("1. Вкладка создана")
-        assert False, "Учебная ошибка подготовки"
-        yield prepared_context
-    finally:
-        prepared_context.close()
-        logger.info("2. Контекст закрыт после ошибки подготовки")
-
-
-# Подготовка выполняется один раз за сессию.
+# У каждого процесса xdist своя сессия pytest.
 @pytest.fixture(scope="session")
 def session_data_fixture(worker_id):
     # Показываем, какой процесс выполняет подготовку.
@@ -159,55 +132,6 @@ def worker_username_fixture(worker_id):
 
     # Передаём строку тесту, запросившему фикстуру.
     return username_text
-
-
-@pytest.fixture
-def worker_screenshot_fixture(opened_page, worker_id):
-    yield opened_page
-    screenshot_folder = Path("test-results") / "screenshots"
-    screenshot_folder.mkdir(parents=True, exist_ok=True)
-    image_filename = "after_" + worker_id + ".png"
-    image_path = screenshot_folder / image_filename
-    opened_page.screenshot(path=image_path)
-    logger.info("%s %s", "СКРИНШОТ:", image_path)
-
-
-@pytest.fixture
-def named_screenshot_fixture(opened_page, worker_id, request):
-    yield opened_page
-
-    screenshots_folder = Path("test-results") / "screenshots"
-    screenshots_folder.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-    test_name = request.node.name
-    image_filename = "after_" + worker_id + "_" + test_name + ".png"
-    image_path = screenshots_folder / image_filename
-
-    opened_page.screenshot(path=image_path)
-    logger.info("%s %s", "СКРИНШОТ:", image_path)
-
-
-@pytest.fixture
-def run_screenshot_fixture(
-    opened_page,
-    worker_id,
-    request,
-    testrun_uid,
-):
-    yield opened_page
-
-    screenshots_folder = Path("test-results") / "screenshot-history" / testrun_uid
-    screenshots_folder.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-    test_name = request.node.name
-    image_filename = "after_" + worker_id + "-" + test_name + ".png"
-    image_path = screenshots_folder / image_filename
-    opened_page.screenshot(path=image_path)
-    logger.info("%s %s", "СКРИНШОТ:", image_path)
 
 
 @pytest.fixture(scope="session")

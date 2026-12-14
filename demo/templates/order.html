@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order #{{ order.id }}</title>
+  <style>
+    body { margin: 12vh auto; padding: 0 1rem; max-width: 28rem; color: #142d3b; font: 1rem/1.5 system-ui; }
+    button { font: inherit; padding: .5rem 1rem; background: #154c57; color: white; border: 0; border-radius: .4rem; }
+    button:disabled { background: #667983; }
+    [role=alert] { color: #a32b19; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Order #{{ order.id }}</h1>
+    <p>Order status <strong role="status">{{ order.status }}</strong></p>
+    <button {% if order.status != 'open' %}disabled{% endif %}>Cancel order</button>
+    <p role="alert"></p>
+  </main>
+  <script>
+    const button = document.querySelector('button');
+    const message = document.querySelector('[role=alert]');
+    const state = document.querySelector('[role=status]');
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      message.textContent = '';
+      try {
+        const response = await fetch({{ url_for('cancel', order_id=order.id) | tojson }}, {method: 'POST'});
+        if (response.ok) {
+          state.textContent = (await response.json()).status;
+        } else if (response.status === 409) {
+          state.textContent = 'cancelled';
+          message.textContent = 'Order already cancelled.';
+        } else if (response.status === 404) {
+          message.textContent = 'Order not found.';
+        } else {
+          throw new Error('Cancellation failed');
+        }
+      } catch {
+        message.textContent = 'Could not cancel. Try again.';
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

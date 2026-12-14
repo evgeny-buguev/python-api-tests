@@ -1,3 +1,8 @@
+import pytest
+
+pytestmark = pytest.mark.offline
+
+
 def test_shared_text_value(shared_data_fixture):
     assert shared_data_fixture == "Soup"
 

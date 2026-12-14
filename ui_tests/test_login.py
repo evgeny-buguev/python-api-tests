@@ -34,15 +34,17 @@ def test_successful_login(page):
 
 
 @pytest.mark.parametrize(
-    "username, password, expected_error",
+    "invalid_field, expected_error",
     [
-        # Логин, пароль, ожидаемое сообщение для первого запуска.
-        (PRACTICE_TEST_USERNAME, "IncorrectPassword", "Your password is invalid!"),
-        # Логин, пароль, ожидаемое сообщение для второго запуска.
-        ("incorrectUser", PRACTICE_TEST_PASSWORD, "Your username is invalid!"),
+        ("password", "Your password is invalid!"),
+        ("username", "Your username is invalid!"),
     ],
+    ids=["wrong-password", "wrong-username"],
 )
-def test_invalid_login(page, username, password, expected_error):
+def test_invalid_login(page, invalid_field, expected_error):
+    # Avoid putting the configured password in pytest IDs, JUnit and Allure parameters.
+    username = "incorrectUser" if invalid_field == "username" else PRACTICE_TEST_USERNAME
+    password = "IncorrectPassword" if invalid_field == "password" else PRACTICE_TEST_PASSWORD
     page.goto(f"{PRACTICE_TEST_BASE_URL}/practice-test-login/", wait_until="domcontentloaded")
     username_input = page.get_by_label("Username", exact=True)
     password_input = page.get_by_label("Password", exact=True)
@@ -57,5 +59,4 @@ def test_invalid_login(page, username, password, expected_error):
 
     expect(error_message).to_be_visible()
 
-    # Проверяем, что в блоке написано именно «Неверный пароль».
     expect(error_message).to_have_text(expected_error)

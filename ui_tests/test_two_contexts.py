@@ -1,4 +1,8 @@
+import pytest
+
 from settings import EXAMPLE_BASE_URL
+
+pytestmark = pytest.mark.offline
 
 
 def test_two_contexts(new_context):

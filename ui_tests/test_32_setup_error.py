@@ -1,14 +1,19 @@
-import logging
-
 import pytest
+from playwright.sync_api import APIRequestContext, Browser
 
-logger = logging.getLogger(__name__)
+from ui_tests.auth import create_login_state
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="Проверяем закрытие при ошибке подготовки",
-)
-def test_setup_error(context_with_setup_error):
-    logger.info("ТЕСТ НАЧАЛСЯ")
+@pytest.mark.offline
+def test_failed_login_closes_temporary_context(browser: Browser, monkeypatch):
+    previous_contexts = browser.contexts.copy()
+
+    def unavailable(*args, **kwargs):
+        assert len(browser.contexts) == len(previous_contexts) + 1
+        raise TimeoutError("Login unavailable")
+
+    monkeypatch.setattr(APIRequestContext, "post", unavailable)
+    with pytest.raises(TimeoutError, match="Login unavailable"):
+        create_login_state(browser)
+
+    assert browser.contexts == previous_contexts
